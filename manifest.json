@@ -2,26 +2,36 @@
   "manifest_version": 3,
   "name": "116 Eno Assistant",
   "version": "1.0",
-  "description": "Automatically deletes Capital One virtual cards and manages OTPs.",
+  "description": "Automatically deletes and creates Capital One virtual cards.",
   "permissions": [
     "storage"
   ],
+  "icons": {
+    "16": "icon16.png",
+    "48": "icon48.png",
+    "128": "icon128.png"
+  },
   "action": {
-    "default_icon": "icon.png",
-    "default_title": "Eno OTP Assistant"
+    "default_icon": {
+      "16": "icon16.png",
+      "48": "icon48.png",
+      "128": "icon128.png"
+    },
+    "default_title": "Eno Assistant"
   },
   "host_permissions": [
-    "https://myaccounts.capitalone.com/*",
-    "https://myaccounts.capitalone.com/#/VirtualCards/*",
-    "https://myaccounts.capitalone.com/VirtualCards/*"
+    "https://myaccounts.capitalone.com/*"
   ],
   "content_scripts": [
     {
       "matches": [
         "https://myaccounts.capitalone.com/*"
       ],
-      "js": ["content.js"],
-      "run_at": "document_idle"
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": true
     }
   ]
 }

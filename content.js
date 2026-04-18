@@ -245,9 +245,25 @@ if (!document.getElementById("eno-assistant-banner")) {
   const SEL = {
     totalCount: [".c1-ease-virtual-cards-manager__view-count-container", '[data-e2e="virtual-cards-count"]'],
     row0: ["#c1-ease-table-row-0", '[data-e2e="virtual-cards-manager-table-row"]'],
-    manageButtonInRow: ['[data-e2e="virtual-cards-table-manage-icon"]', ".c1-ease-commerce-virtual-cards-manager__manage-token-button"],
-    menuItems: ['[data-e2e="virtual-cards-table-manage-icon-menu-item"]', ".c1-ease-contextual__menu-item"],
-    deleteConfirmButton: ['[data-e2e="manage-virtual-card-delete-confirmation-delete-button"]'],
+    manageButtonInRow: [
+      '[data-e2e="virtual-cards-table-manage-icon"]',
+      ".c1-ease-commerce-virtual-cards-manager__manage-token-button",
+      "gds-button[appearance='critical']",
+      "gds-button[icon='more-vert']",
+      "button[aria-label='Manage']"
+    ],
+    menuItems: [
+      '[data-e2e="virtual-cards-table-manage-icon-menu-item"]',
+      ".c1-ease-contextual__menu-item",
+      ".c1-ease-dropdown-menu-item",
+      "gds-menu-item"
+    ],
+    deleteFormButton: [
+      '[data-e2e="manage-virtual-card-edit-form-bound-delete-button"]'
+    ],
+    deleteConfirmButton: [
+      '[data-e2e="manage-virtual-card-delete-confirmation-delete-button"]'
+    ],
     errorDialog: ['[data-e2e="manage-virtual-card-error"]'],
     errorAccept: ['[data-e2e="manage-virtual-card-error-accept-button"]'],
     dialogClose: ['button[aria-label="Close Dialog"]', "button[c1easedialogclose]"],
@@ -378,6 +394,14 @@ if (!document.getElementById("eno-assistant-banner")) {
     }
     return acc;
   }
+  function deepQueryByText(tag, text, root = document) {
+    const term = text.toLowerCase();
+    const candidates = deepQueryAll(tag, root);
+    for (const c of candidates) {
+      if ((c.textContent || "").toLowerCase().includes(term)) return c;
+    }
+    return null;
+  }
   function findFirst(selectors, root = document) {
     for (const s of selectors) { const el = deepQuery(s, root); if (el) return el; }
     return null;
@@ -404,19 +428,13 @@ if (!document.getElementById("eno-assistant-banner")) {
     if (!el) return false;
     try { el.scrollIntoView({ block: "center", behavior: "instant" }); } catch { }
     el.click();
+    el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
     state.lastActionAt = Date.now();
     return true;
   }
 
-  // gds-button: click inner shadow <button>
   function clickGdsButton(host) {
-    if (!host) return false;
-    try { host.scrollIntoView({ block: "center", behavior: "instant" }); } catch { }
-    const inner = host.shadowRoot && host.shadowRoot.querySelector("button");
-    if (inner) { inner.click(); } else { host.click(); }
-    host.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
-    state.lastActionAt = Date.now();
-    return true;
+    return safeClick(host);
   }
 
   function setNativeValue(el, value) {
@@ -441,17 +459,26 @@ if (!document.getElementById("eno-assistant-banner")) {
     return getDialogTitle() === "Something went wrong" || !!findFirst(SEL.errorDialog);
   }
   function isSuccessDialog() {
-    return getDialogTitle() === "Success";
+    const title = getDialogTitle().toLowerCase();
+    const bodyText = (document.body.innerText || "").toLowerCase();
+    return title === "success" || title.includes("deleted") || bodyText.includes("card has been deleted");
   }
 
   async function dismissDialog(delayAfter = 500) {
     const maxOk = findFirst(SEL.maxLimitButton);
     const ok = findFirst(SEL.errorAccept);
     const close = findFirst(SEL.dialogClose);
+    const gdsClose = deepQuery("gds-button[icon='close']");
+    
     if (maxOk) safeClick(maxOk);
     else if (ok) safeClick(ok);
+    else if (gdsClose) safeClick(gdsClose);
     else if (close) safeClick(close);
-    else document.body.click();
+    else {
+      // Last resort: click outside or press Escape
+      document.body.click();
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    }
     await wait(delayAfter);
   }
 
@@ -598,7 +625,7 @@ if (!document.getElementById("eno-assistant-banner")) {
       updateLiveCount();
 
       // 1 ── Wait for row 0
-      const row = await waitForEl(SEL.row0, { timeout: 8000, visible: true });
+      const row = await waitForEl(SEL.row0, { timeout: 8000, visible: true, interval: 400 });
 
       if (!row) {
         const total = updateLiveCount();
@@ -638,44 +665,19 @@ if (!document.getElementById("eno-assistant-banner")) {
       }
 
       safeClick(manageBtn);
-      setStatus("Opened manage menu…", "info");
-      await wait(Math.max(delay, 700));
+      await wait(2000);  // was 1000 — give the edit form time to fully render
+      setStatus("Waiting for delete form button…", "info");
 
-      // 3 ── Delete menu item
-      const items = findAll(SEL.menuItems);
-      let delItem = items.find(i => (i.textContent || "").toLowerCase().includes("delete"));
-      if (!delItem && items.length >= 4) delItem = items[3];
-
-      if (!delItem) {
+      // Step 3a — click "Delete virtual card" in the edit form (~1s for it to appear)
+      const formDeleteBtn = await waitForEl(SEL.deleteFormButton, { timeout: 5000, visible: true, interval: 400 });
+      if (!formDeleteBtn) {
         consecutiveFails++;
         state.totalRetries++;
         updateStats();
-        setStatus(`Delete item not found (attempt ${consecutiveFails}/${MAX_RETRIES})`, "warn");
+        setStatus(`Form delete button not found (attempt ${consecutiveFails}/${MAX_RETRIES})`, "warn");
         if (consecutiveFails >= MAX_RETRIES) {
           await saveRunState("delete", delay);
-          setStatus("Max retries hit — reloading…", "error");
-          await wait(800); location.reload(); return;
-        }
-        document.body.click();
-        await waitWithCountdown(delay);
-        continue;
-      }
-
-      safeClick(delItem);
-      setStatus("Waiting for confirmation dialog…", "info");
-      await wait(Math.max(delay, 700));
-
-      // 4 ── Confirm delete
-      const confirmBtn = await waitForEl(SEL.deleteConfirmButton, { timeout: 6000, visible: true });
-      if (!confirmBtn) {
-        consecutiveFails++;
-        state.totalRetries++;
-        updateStats();
-        setStatus(`Confirm button not found (attempt ${consecutiveFails}/${MAX_RETRIES})`, "warn");
-        if (consecutiveFails >= MAX_RETRIES) {
-          await saveRunState("delete", delay);
-          setStatus("Max retries hit — reloading…", "error");
-          await dismissDialog();
+          setStatus("Max retries — reloading…", "error");
           await wait(800); location.reload(); return;
         }
         await dismissDialog();
@@ -683,8 +685,31 @@ if (!document.getElementById("eno-assistant-banner")) {
         continue;
       }
 
+      safeClick(formDeleteBtn);
+      setStatus("Clicked 'Delete virtual card' — waiting for confirmation dialog…", "info");
+      await wait(2000);   // was 1200 — confirmation dialog needs more time to animate in
+
+      // Step 3b — click the final "Delete" confirmation button
+      let confirmBtn = await waitForEl(SEL.deleteConfirmButton, { timeout: 8000, visible: true, interval: 400 });
+
+      if (!confirmBtn) {
+        consecutiveFails++;
+        state.totalRetries++;
+        updateStats();
+        setStatus(`Confirm button not found (attempt ${consecutiveFails}/${MAX_RETRIES})`, "error");
+        if (consecutiveFails >= MAX_RETRIES) {
+          await saveRunState("delete", delay);
+          setStatus("Max retries — reloading…", "error");
+          await wait(800); location.reload(); return;
+        }
+        await dismissDialog();
+        await waitWithCountdown(delay);
+        continue;
+      }
+
+      setStatus("Clicking final confirm Delete…", "info");
       safeClick(confirmBtn);
-      setStatus("Confirmed — waiting for outcome…", "info");
+      await wait(3000);  // was 2000 — give the server time to process deletion before polling
 
       // 5 ── Outcome
       const end = Date.now() + 12000;
@@ -692,7 +717,7 @@ if (!document.getElementById("eno-assistant-banner")) {
       while (Date.now() < end) {
         if (isErrorDialog()) { outcome = "error"; break; }
         if (isSuccessDialog()) { outcome = "success"; break; }
-        await wait(250);
+        await wait(500);
       }
 
       if (outcome === "success") {
@@ -705,19 +730,15 @@ if (!document.getElementById("eno-assistant-banner")) {
         await waitWithCountdown(delay);
 
       } else if (outcome === "error") {
-        consecutiveFails++;
         state.totalRetries++;
         updateStats();
-        if (consecutiveFails >= MAX_RETRIES) {
-          await saveRunState("delete", delay);
-          setStatus("Max retries hit on error — reloading…", "error");
-          toast("Max retries — reloading", "#b71c1c");
-          await dismissDialog(500);
-          await wait(800); location.reload(); return;
-        }
-        setStatus(`Error (attempt ${consecutiveFails}/${MAX_RETRIES}) — retrying…`, "warn");
-        await dismissDialog(600);
-        await waitWithCountdown(delay);
+        await saveRunState("delete", delay);
+        setStatus("Something went wrong — reloading…", "error");
+        toast("Error dialog detected — reloading", "#b71c1c");
+        await dismissDialog(500);
+        await wait(800);
+        location.reload();
+        return;
 
       } else {
         await saveRunState("delete", delay);
